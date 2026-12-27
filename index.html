@@ -429,8 +429,12 @@ async function docxText(buf){
       let data=new Blob([u.subarray(start,start+size)]);
       if(method===8) data=await new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
       const xml=new DOMParser().parseFromString(await data.text(),'application/xml');
+      // Khung chữ được Word lưu 2 bản (bản chính + bản dự phòng): bỏ bản dự phòng
+      [...xml.getElementsByTagName('mc:Fallback')].forEach(x=>x.remove());
+      const owner=x=>{ while(x && x.tagName!=='w:p') x=x.parentNode; return x };
       return [...xml.getElementsByTagName('w:p')].map(par=>[...par.getElementsByTagName('*')]
-        .map(x=>x.tagName==='w:t'?x.textContent:x.tagName==='w:br'?'\n':x.tagName==='w:tab'?' ':'').join('')).join('\n');
+        .filter(x=>owner(x)===par) // chữ trong khung lồng bên trong chỉ đọc một lần
+        .map(x=>x.tagName==='w:t'?x.textContent:x.tagName==='w:br'?'\n':x.tagName==='w:tab'&&x.parentNode.tagName==='w:r'?' ':'').join('')).join('\n');
     }
     p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true);
   }
