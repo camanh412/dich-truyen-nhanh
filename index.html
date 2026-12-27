@@ -22,6 +22,7 @@ summary{min-height:30px;cursor:pointer}
 #out{padding:14px;font-size:var(--fs,17px);height:60vh;resize:vertical}
 #status{font-size:.9rem;color:var(--muted);margin-top:8px;min-height:1.4em}
 a{color:var(--accent)}
+#links a{display:inline-block;padding:8px 12px;margin:0 8px 8px 0;border:1px solid var(--line);border-radius:10px;text-decoration:none}
 button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent);font-weight:600}
 #editor{border:2px solid var(--accent);border-radius:10px;padding:0 12px 12px;margin-top:10px}
 #bi{background:var(--card);border:1px solid var(--line);border-radius:10px;height:60vh;overflow:auto;font-size:var(--fs,17px);overflow-wrap:anywhere}
@@ -96,7 +97,15 @@ button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 2px 
 <div class="row"><button id="tBook" type="button">Lưu riêng bộ này</button><button id="tAll" type="button">Lưu chung</button></div>
 </details>
 <div id="eMsg" role="status"></div>
+<div class="row"><button id="eLook" type="button">🔎 Tra cụm này</button></div>
 </div>
+<details id="dict">
+<summary>🔎 Tra từ điển, tiếng lóng</summary>
+<label for="word">Từ hoặc cụm cần tra</label><input id="word">
+<div class="row"><button id="ask" class="main" type="button">Hỏi AI (tốn 1 lượt)</button></div>
+<div id="answer" role="status" style="white-space:pre-wrap;margin:8px 0"></div>
+<div id="links"></div>
+</details>
 <textarea id="out" rows="14" readonly aria-label="Bản dịch"></textarea>
 <div class="row"><button id="smaller" type="button">A−</button><button id="bigger" type="button">A+</button><button id="copy" class="main" type="button">Copy</button></div>
 <details>
@@ -313,7 +322,7 @@ $('go').onclick = async () => {
   const text=$('src').value.trim(), status=$('status');
   if(!$('key').value.trim()){ $('setup').open=true; status.textContent='Dán API key trước đã nha.'; $('key').focus(); return }
   if(!text){ status.textContent='Chưa có chữ để dịch.'; return }
-  closeEditor(); pairs=text.split('\n').map(o=>[o.trim(),'']);
+  const lines=dedupe(text.split('\n')); $('src').value=lines.join('\n'); closeEditor(); pairs=lines.map(o=>[o.trim(),'']);
   const parts=split(); let missing=0;
   running=new AbortController(); lock(true); $('go').textContent='Dừng'; show();
   usedLite=false;
@@ -434,6 +443,7 @@ async function docxText(buf){
       const owner=x=>{ while(x && x.tagName!=='w:p') x=x.parentNode; return x };
       return [...xml.getElementsByTagName('w:p')].map(par=>[...par.getElementsByTagName('*')]
         .filter(x=>owner(x)===par) // chữ trong khung lồng bên trong chỉ đọc một lần
+        .filter(x=>!(x.parentNode.tagName==='w:r' && x.parentNode.getElementsByTagName('w:vanish').length)) // chữ ẩn
         .map(x=>x.tagName==='w:t'?x.textContent:x.tagName==='w:br'?'\n':x.tagName==='w:tab'&&x.parentNode.tagName==='w:r'?' ':'').join('')).join('\n');
     }
     p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true);
@@ -459,10 +469,31 @@ function once(line){ // "第1章 A第1章 A" -> "第1章 A"
   let i=0, n=0; while(n<key.length){ if(!/\s/.test(t[i])) n++; i++ }
   return t.slice(0,i);
 }
+// Bỏ đoạn bị chép đôi: một dòng dài trùng y hệt vài dòng liền sau (hoặc liền trước) ghép lại
+function dedupe(lines){
+  const n=lines.map(l=>l.replace(/\s/g,'')), drop=new Set();
+  const covered=(i,step)=>{
+    let rest=n[i], count=0, j=i+step;
+    while(rest && j>=0 && j<n.length){
+      if(n[j] && !drop.has(j)){
+        if(step>0?!rest.startsWith(n[j]):!rest.endsWith(n[j])) return false;
+        rest=step>0?rest.slice(n[j].length):rest.slice(0,-n[j].length); count++;
+      }
+      j+=step;
+    }
+    return !rest && count>1;
+  };
+  let prev='';
+  n.forEach((x,i)=>{
+    if(x.length>=30 && (x===prev || covered(i,1) || covered(i,-1))) drop.add(i);
+    else if(x) prev=x;
+  });
+  return lines.filter((_,i)=>!drop.has(i));
+}
 function chapters(text){
   const out=[]; let cur=[], title='', len=0, last='';
   const push=()=>{ const src=cur.join('\n').trim(); if(src) out.push({title,src,pairs:[]}); cur=[]; len=0 };
-  const lines=text.replace(/\r\n?/g,'\n').split('\n');
+  const lines=dedupe(text.replace(/\r\n?/g,'\n').split('\n'));
   const hasHead=lines.some(l=>l.length<60 && HEAD.test(l));
   for(const line of lines){
     if(hasHead && line.length<60 && HEAD.test(line)){
@@ -543,6 +574,37 @@ $('restore').onchange=async()=>{
     }
   }catch{ $('status').textContent='File sao lưu không đúng.' }
   $('restore').value='';
+};
+
+// ---- Tra từ điển ----
+function links(){
+  const w=$('word').value.trim(), q=encodeURIComponent(w);
+  const list=!w?[]:[
+    ['Hán Việt',`https://hvdic.thivien.net/whv/${q}`],
+    ['Hanzii (Trung)',`https://hanzii.net/search/word/${q}?hl=vi`],
+    ['Naver (Hàn)',`https://korean.dict.naver.com/kovidict/#/search?query=${q}`],
+    ['Jisho (Nhật)',`https://jisho.org/search/${q}`],
+    ['Google Dịch',`https://translate.google.com/?sl=auto&tl=vi&text=${q}&op=translate`],
+    ['Tìm Google',`https://www.google.com/search?q=${q}+${encodeURIComponent('nghĩa là gì')}`]
+  ];
+  $('links').replaceChildren(...list.map(([name,href])=>Object.assign(document.createElement('a'),{textContent:name,href,target:'_blank',rel:'noopener'})));
+}
+$('word').oninput=()=>{ $('answer').textContent=''; links() };
+$('eLook').onclick=()=>{
+  const e=$('eSrc'), w=e.value.slice(e.selectionStart,e.selectionEnd).trim()||$('tKey').value.trim();
+  if(!w){ $('eMsg').textContent='Bôi đen chữ ở ô Dòng gốc trước nha.'; return }
+  $('word').value=w; $('dict').open=true; $('answer').textContent=''; links(); $('dict').scrollIntoView({behavior:'smooth'});
+};
+$('ask').onclick=async()=>{
+  const w=$('word').value.trim(), a=$('answer');
+  if(!w||!$('key').value.trim()){ a.textContent='Cần có từ để tra và API key.'; return }
+  const sys=`Bạn giải thích từ ngữ trong truyện mạng cho người Việt. Trả lời ngắn, tiếng Việt, không dùng markdown:
+cách đọc (âm Hán Việt nếu là chữ Trung), nghĩa, có phải tiếng lóng hay thành ngữ không, và gợi ý cách dịch.`;
+  const line=pairs.find(([o])=>o.includes(w))?.[0];
+  $('ask').disabled=true; a.textContent='Đang hỏi...';
+  try{ a.textContent=await request($('model').value, w+(line?`\nCâu chứa từ này: ${line}`:''), new AbortController().signal, t=>{ a.textContent=t }, sys) }
+  catch(e){ a.textContent = e instanceof TypeError ? 'Không kết nối được, kiểm tra mạng.' : e.message }
+  finally{ $('ask').disabled=false }
 };
 
 let current=-1;
