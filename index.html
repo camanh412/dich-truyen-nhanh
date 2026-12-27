@@ -104,8 +104,8 @@ button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 2px 
 <label for="scope">Xuất bản dịch</label>
 <select id="scope"><option value="one">Chương này</option><option value="all">Cả bộ (các chương đã dịch)</option></select>
 <div class="row"><button id="xTxt" type="button">Tải .txt</button><button id="xDocx" type="button">Tải Word</button></div>
-<label>Sao lưu mọi bộ truyện và sổ tay (không gồm API key)</label>
-<div class="row"><button id="backup" type="button">Sao lưu</button><button id="restoreBtn" type="button">Khôi phục</button></div>
+<label>Web đã tự lưu trên máy này. Muốn phòng hờ hoặc chuyển máy thì tải file sao lưu (gồm mọi bộ, sổ tay, không có API key). File này chỉ dùng để khôi phục, không phải để đọc.</label>
+<div class="row"><button id="backup" type="button">Tải file sao lưu</button><button id="restoreBtn" type="button">Khôi phục từ file</button></div>
 <input id="restore" type="file" accept=".json" hidden>
 </details>
 </main>
@@ -445,13 +445,27 @@ function decode(buf){
   catch{ return new TextDecoder({'Hàn':'euc-kr','Nhật':'shift_jis','Anh':'windows-1252'}[$('lang').value]||'gb18030').decode(buf) }
 }
 const HEAD=/^\s*(第\s*[0-9０-９零〇一二三四五六七八九十百千万两]+\s*[章回节話话]|chapter\s+\d+|chương\s+\d+|제?\s*\d+\s*[화장](\s|$|[.:]))/i;
+function headKey(line){
+  const k=line.replace(/\s/g,''), h=k.length/2;
+  return k.length%2===0 && k.slice(0,h)===k.slice(h) ? k.slice(0,h) : k;
+}
+function once(line){ // "第1章 A第1章 A" -> "第1章 A"
+  const t=line.trim(), key=headKey(t);
+  if(key===t.replace(/\s/g,'')) return t;
+  let i=0, n=0; while(n<key.length){ if(!/\s/.test(t[i])) n++; i++ }
+  return t.slice(0,i);
+}
 function chapters(text){
-  const out=[]; let cur=[], title='', len=0;
+  const out=[]; let cur=[], title='', len=0, last='';
   const push=()=>{ const src=cur.join('\n').trim(); if(src) out.push({title,src,pairs:[]}); cur=[]; len=0 };
   const lines=text.replace(/\r\n?/g,'\n').split('\n');
   const hasHead=lines.some(l=>l.length<60 && HEAD.test(l));
   for(const line of lines){
-    if(hasHead && line.length<60 && HEAD.test(line)){ push(); title=line.trim().slice(0,30) }
+    if(hasHead && line.length<60 && HEAD.test(line)){
+      const key=headKey(line);
+      if(key===last) continue;
+      last=key; push(); const head=once(line); title=head.slice(0,30); cur.push(head); len+=head.length; continue;
+    }
     else if(!hasHead && len>5000){ push() } // không thấy tiêu đề chương thì cắt theo độ dài
     cur.push(line); len+=line.length;
   }
