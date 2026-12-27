@@ -86,6 +86,7 @@ button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 2px 
 <div id="bi" hidden></div>
 <div id="editor" hidden>
 <label for="eSrc">Dòng gốc (bôi đen cụm cần lưu)</label><textarea id="eSrc" rows="2" readonly></textarea>
+<div class="row"><button id="eLook" type="button">🔎 Tra chữ đang bôi đen</button></div>
 <label for="eTr">Sửa bản dịch dòng này</label><textarea id="eTr" rows="3"></textarea>
 <div class="row"><button id="eClose" type="button">Đóng</button><button id="eSave" class="main" type="button">Lưu dòng</button></div>
 <details>
@@ -97,14 +98,11 @@ button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 2px 
 <div class="row"><button id="tBook" type="button">Lưu riêng bộ này</button><button id="tAll" type="button">Lưu chung</button></div>
 </details>
 <div id="eMsg" role="status"></div>
-<div class="row"><button id="eLook" type="button">🔎 Tra cụm này</button></div>
 </div>
 <details id="dict">
 <summary>🔎 Tra từ điển, tiếng lóng</summary>
 <label for="word">Từ hoặc cụm cần tra</label><input id="word">
-<div class="row"><button id="ask" class="main" type="button">Hỏi AI (tốn 1 lượt)</button></div>
-<div id="answer" role="status" style="white-space:pre-wrap;margin:8px 0"></div>
-<div id="links"></div>
+<div id="links" style="margin-top:10px"></div>
 </details>
 <textarea id="out" rows="14" readonly aria-label="Bản dịch"></textarea>
 <div class="row"><button id="smaller" type="button">A−</button><button id="bigger" type="button">A+</button><button id="copy" class="main" type="button">Copy</button></div>
@@ -589,24 +587,12 @@ function links(){
   ];
   $('links').replaceChildren(...list.map(([name,href])=>Object.assign(document.createElement('a'),{textContent:name,href,target:'_blank',rel:'noopener'})));
 }
-$('word').oninput=()=>{ $('answer').textContent=''; links() };
+$('word').oninput=links;
 $('eLook').onclick=()=>{
   const e=$('eSrc'), w=e.value.slice(e.selectionStart,e.selectionEnd).trim()||$('tKey').value.trim();
   if(!w){ $('eMsg').textContent='Bôi đen chữ ở ô Dòng gốc trước nha.'; return }
-  $('word').value=w; $('dict').open=true; $('answer').textContent=''; links(); $('dict').scrollIntoView({behavior:'smooth'});
+  $('word').value=w; $('dict').open=true; links(); $('dict').scrollIntoView({behavior:'smooth'});
 };
-$('ask').onclick=async()=>{
-  const w=$('word').value.trim(), a=$('answer');
-  if(!w||!$('key').value.trim()){ a.textContent='Cần có từ để tra và API key.'; return }
-  const sys=`Bạn giải thích từ ngữ trong truyện mạng cho người Việt. Trả lời ngắn, tiếng Việt, không dùng markdown:
-cách đọc (âm Hán Việt nếu là chữ Trung), nghĩa, có phải tiếng lóng hay thành ngữ không, và gợi ý cách dịch.`;
-  const line=pairs.find(([o])=>o.includes(w))?.[0];
-  $('ask').disabled=true; a.textContent='Đang hỏi...';
-  try{ a.textContent=await request($('model').value, w+(line?`\nCâu chứa từ này: ${line}`:''), new AbortController().signal, t=>{ a.textContent=t }, sys) }
-  catch(e){ a.textContent = e instanceof TypeError ? 'Không kết nối được, kiểm tra mạng.' : e.message }
-  finally{ $('ask').disabled=false }
-};
-
 let current=-1;
 function closeEditor(){ current=-1; $('editor').hidden=true; $('bi')?.querySelector('.sel')?.classList.remove('sel') }
 function openEditor(o,t){
