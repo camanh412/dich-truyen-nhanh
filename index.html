@@ -505,8 +505,8 @@ function once(line){ // "第1章 A第1章 A" -> "第1章 A"
 // Bỏ đoạn bị chép đôi: một dòng dài trùng y hệt vài dòng liền sau (hoặc liền trước) ghép lại
 function dedupe(lines){
   const n=lines.map(l=>l.replace(/\s/g,'')), drop=new Set();
-  const covered=(i,step)=>{
-    let rest=n[i], count=0, j=i+step;
+  const covered=(i,step,text=n[i])=>{
+    let rest=text, count=0, j=i+step;
     while(rest && j>=0 && j<n.length){
       if(n[j] && !drop.has(j)){
         if(step>0?!rest.startsWith(n[j]):!rest.endsWith(n[j])) return false;
@@ -518,9 +518,18 @@ function dedupe(lines){
   };
   let prev='';
   n.forEach((x,i)=>{
-    if(x.length>=30 && (x===prev || covered(i,1) || covered(i,-1))) drop.add(i);
+    const half=x.slice(0,x.length/2), twice=x===half+half; // dòng ghép bị nhân đôi (chương nạp bằng bản cũ)
+    if(x.length>=30 && (x===prev || covered(i,1) || covered(i,-1) || (twice && (covered(i,1,half) || covered(i,-1,half))))) drop.add(i);
     else if(x) prev=x;
   });
+  // Bỏ cả cụm nhiều dòng bị chép lại y chang ngay phía sau
+  const kept=()=>n.map((x,i)=>i).filter(i=>n[i]&&!drop.has(i));
+  let at=kept();
+  for(let a=0;a<at.length;a++) for(let k=2;k<=12 && a+2*k<=at.length;k++){
+    let same=true, size=0;
+    for(let j=0;j<k && same;j++){ same=n[at[a+j]]===n[at[a+k+j]]; size+=n[at[a+j]].length; }
+    if(same && size>=60){ at.splice(a+k,k).forEach(i=>drop.add(i)); k=1; }
+  }
   return lines.filter((_,i)=>!drop.has(i));
 }
 function chapters(text){
