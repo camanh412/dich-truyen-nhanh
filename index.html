@@ -36,6 +36,9 @@ button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 2px 
 <main>
 <header><h1>📖 Dịch Truyện</h1><button id="theme" type="button">🌙 Tối</button></header>
 
+<div class="row"><button id="login" type="button" disabled>Đăng nhập Google</button><button id="syncNow" type="button" hidden>🔄 Đồng bộ</button></div>
+<div id="sync" role="status" style="font-size:.85rem;color:var(--muted);margin-top:4px"></div>
+
 <details id="setup">
 <summary>🔑 Chìa khóa Gemini (làm 1 lần)</summary>
 <p>Vào <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>, đăng nhập, bấm tạo API key, copy rồi dán vào đây. Đừng gửi chìa này cho ai.</p>
@@ -341,7 +344,7 @@ $('go').onclick = async () => {
     status.textContent = e.name==='AbortError' ? 'Đã dừng.' :
       (e instanceof TypeError ? 'Không kết nối được, kiểm tra mạng.' : e.message);
     save();
-  }finally{ running=null; lock(false); $('go').textContent='Dịch' }
+  }finally{ running=null; lock(false); $('go').textContent='Dịch'; later() }
 };
 
 $('copy').onclick = async () => {
@@ -374,7 +377,7 @@ function flush(){
   if(!db) return warn();
   try{
     const tx=db.transaction('kv','readwrite');
-    tx.objectStore('kv').put({books,book,common:$('common').value},'data');
+    tx.objectStore('kv').put({books,book,common:$('common').value,owner,deleted,commonBase},'data');
     tx.onabort=tx.onerror=warn;
   }catch{ warn() }
 }
@@ -386,15 +389,17 @@ function save(){
   for(const id of FIELDS) B()[id]=$(id).value;
   Object.assign(chapter(),{src:$('src').value,pairs});
   const opt=$('chap').options[B().cur]; if(opt) opt.text=`${B().cur+1}. ${titleOf(chapter(),B().cur)}${pairs.some(p=>p[1])?' ✓':''}`;
-  clearTimeout(timer); timer=setTimeout(flush,400);
+  clearTimeout(timer); timer=setTimeout(flush,400); later();
 }
 addEventListener('pagehide',()=>{ if(timer) flush() });
 document.addEventListener('visibilitychange',()=>{ if(document.hidden && timer) flush() });
 
 // Đưa dữ liệu (kể cả từ bản cũ) về cùng một dạng
 function fix(d){
+  d.chapters?.forEach(c=>c.id||=newId());
   if(!d.chapters?.length) d.chapters=[{src:d.src||'',pairs:d.pairs||[]}];
   delete d.src; delete d.pairs;
+  d.chapters.forEach(c=>c.id||=newId());
   d.cur=Math.min(Math.max(d.cur||0,0),d.chapters.length-1);
 }
 function loadChapter(i){
@@ -416,10 +421,10 @@ function lock(on){
 function go(i){ save(); loadChapter(i); save() }
 $('chap').onchange=()=>go(+$('chap').value);
 $('prev').onclick=()=>go(B().cur-1); $('next').onclick=()=>go(B().cur+1);
-$('addChap').onclick=()=>{ save(); B().chapters.push({src:'',pairs:[]}); loadChapter(B().chapters.length-1); save() };
+$('addChap').onclick=()=>{ save(); B().chapters.push({id:newId(),src:'',pairs:[]}); loadChapter(B().chapters.length-1); save() };
 $('delChap').onclick=()=>{
   if(!confirm('Xóa chương này và bản dịch của nó?')) return;
-  B().chapters.splice(B().cur,1); if(!B().chapters.length) B().chapters.push({src:'',pairs:[]});
+  B().chapters.splice(B().cur,1); if(!B().chapters.length) B().chapters.push({id:newId(),src:'',pairs:[]});
   loadChapter(Math.min(B().cur,B().chapters.length-1)); save();
 };
 
@@ -513,7 +518,7 @@ $('file').onchange=async()=>{
     save();
     const c=B().chapters;
     if(c.length===1 && !c[0].src.trim()) c.length=0;
-    const first=c.length; for(const x of list) c.push(x);
+    const first=c.length; for(const x of list) c.push({id:newId(),...x});
     loadChapter(first); save();
     $('status').textContent=`Đã thêm ${list.length} chương. Bấm Dịch để dịch từng chương.`;
   }catch{ $('status').textContent='Không đọc được file này. Thử lưu lại dạng .txt hoặc .docx.' }
@@ -566,7 +571,7 @@ $('restore').onchange=async()=>{
   try{
     const d=JSON.parse(await $('restore').files[0].text());
     const list=Object.values(d.books||{}); if(!list.length) throw new Error('bad');
-    list.forEach(fix);
+    list.forEach(b=>{ delete b.sync; fix(b) });
     if(confirm('Thay toàn bộ dữ liệu đang có bằng bản sao lưu?')){
       books=d.books; $('common').value=d.common||''; load(Object.hasOwn(books,d.book)?d.book:Object.keys(books)[0]); save();
     }
@@ -628,11 +633,11 @@ $('tBook').onclick=()=>addTerm('names'); $('tAll').onclick=()=>addTerm('common')
 $('book').onchange=()=>{ const next=$('book').value; save(); load(next); save() };
 $('addBook').onclick=()=>{
   const n=(prompt('Tên bộ truyện mới?')||'').trim(); if(!n) return;
-  save(); if(!Object.hasOwn(books,n)) books[n]={}; load(n); save();
+  save(); deleted=deleted.filter(x=>x!==n); if(!Object.hasOwn(books,n)) books[n]={}; load(n); save();
 };
 $('delBook').onclick=()=>{
   if(!confirm(`Xóa bộ "${book}" cùng sổ tay riêng và bản dịch của nó?`)) return;
-  delete books[book]; if(!Object.keys(books).length) books['Bộ 1']={};
+  if(books[book].sync) deleted.push(book); delete books[book]; if(!Object.keys(books).length) books['Bộ 1']={};
   book=''; load(Object.keys(books)[0]); save();
 };
 
@@ -643,6 +648,150 @@ for(const id of ['key','model','autoTo']){
 for(const id of [...FIELDS,'common','src']) for(const ev of ['input','change']) $(id).addEventListener(ev,save);
 
 setView(store.get('view')||'plain');
+// ---- Tài khoản và đồng bộ (Firebase) ----
+const FB={apiKey:"AIzaSyAazYxE4pObPrAGGHrL5QqSBOUmJqf98Wo",authDomain:"dichtruyennhanh-f1b50.firebaseapp.com",projectId:"dichtruyennhanh-f1b50",appId:"1:662099594667:web:94a1d5fc48476a85b556ee"};
+let fb=null, user=null, syncing=false, syncTimer=null, owner='', deleted=[], commonBase='';
+const say=t=>$('sync').textContent=t;
+const hash=v=>{ const s=JSON.stringify(v); let a=0xdeadbeef,b=0x41c6ce57; for(let i=0;i<s.length;i++){ const c=s.charCodeAt(i); a=Math.imul(a^c,2654435761); b=Math.imul(b^c,1597334677) } return (a>>>0).toString(36)+(b>>>0).toString(36)+s.length };
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const chSig=c=>hash([c.title||'',c.src||'',c.pairs||[]]);
+const metaSig=b=>hash([b.note||'',b.names||'',b.lang||'',b.style||'',b.chapters.map(c=>c.id)]);
+const blank=b=>!b.note && !b.names && b.chapters.every(c=>!(c.src||'').trim() && !c.pairs?.length);
+// Gộp sổ tay 3 chiều: mục nào máy này có sửa thì lấy của máy này, còn lại lấy trên mạng
+function merge3(base,local,remote){
+  const b=table(base), l=table(local), r=table(remote), out=[];
+  for(const k of new Set([...r.keys(),...l.keys()])){
+    const v=l.get(k)!==b.get(k) ? l.get(k) : r.get(k);
+    if(v) out.push(`${k} = ${v}`);
+  }
+  return out.join('\n');
+}
+const bookRef=name=>fb.doc(fb.store,'users',user.uid,'books','b_'+encodeURIComponent(name));
+const chRef=(name,id)=>fb.doc(fb.store,'users',user.uid,'books','b_'+encodeURIComponent(name),'chapters',id);
+async function inGroups(list,fn){ for(let i=0;i<list.length;i+=15) await Promise.all(list.slice(i,i+15).map(fn)) }
+
+async function sync(){
+  if(!user || !book) return;
+  if(syncing || running){ later(); return }
+  if(owner && owner!==user.uid){ say('⚠️ Máy này đang chứa truyện của tài khoản khác nên không đồng bộ, tránh trộn lẫn.'); return }
+  syncing=true; say('Đang đồng bộ...');
+  try{
+    // 1. Tải về những gì cần
+    const metas={};
+    (await fb.getDocs(fb.collection(fb.store,'users',user.uid,'books'))).forEach(d=>{ const m=d.data(); metas[m.name]=m });
+    const commonDoc=await fb.getDoc(fb.doc(fb.store,'shared','common'));
+    const remoteCommon=commonDoc.exists()?commonDoc.data().text||'':'';
+    const got={}, need=[];
+    for(const [name,m] of Object.entries(metas)){
+      if(m.deleted) continue;
+      for(const id of m.ids) if(!books[name]?.sync?.ch?.[id] || books[name].sync.ver[id]!==m.ver[id] || !books[name].chapters.some(c=>c.id===id)) need.push([name,id]);
+    }
+    await inGroups(need,async([name,id])=>{
+      const d=await fb.getDoc(chRef(name,id)); if(!d.exists()) return;
+      const x=d.data(); got[name+'\n'+id]={id,title:x.title,src:x.src,pairs:JSON.parse(x.pairs)};
+    });
+    if(running) return later();
+
+    // 2. Gộp (không chờ gì ở giữa nên không đụng chữ đang gõ)
+    save(); owner=user.uid;
+    const before=hash([Object.keys(books),B()]);
+    const common=merge3(commonBase,$('common').value,remoteCommon);
+    $('common').value=common;
+    const jobs=[];
+    for(const [name,m] of Object.entries(metas)){
+      if(deleted.includes(name)) continue;
+      let b=books[name];
+      if(m.deleted){
+        if(b?.sync && b.sync.meta===metaSig(b) && b.chapters.every(c=>b.sync.ch[c.id]===chSig(c))) delete books[name];
+        continue;
+      }
+      if(!b || (blank(b) && !b.sync)) b=books[name]={chapters:[],cur:0};
+      const s=b.sync||{ids:[],ver:{},ch:{}};
+      const curId=b.chapters[b.cur]?.id;
+      const local=new Map(b.chapters.map(c=>[c.id,c]));
+      const orderSame=hash([...local.keys()])===hash(s.ids);
+      const ids=orderSame ? [...m.ids,...[...local.keys()].filter(i=>!m.ids.includes(i))]
+                          : [...local.keys(),...m.ids.filter(i=>!local.has(i))];
+      const list=[];
+      for(const id of ids){
+        const mine=local.get(id), theirs=got[name+'\n'+id], inBase=s.ids.includes(id), inRemote=m.ids.includes(id);
+        const mineChanged=mine && chSig(mine)!==s.ch[id];
+        if(inBase && !mine && s.ver[id]===m.ver[id]) continue;          // máy này đã xóa
+        if(inBase && !inRemote && !mineChanged) continue;               // máy khác đã xóa
+        if(theirs && (!mine || !mineChanged)){ list.push(theirs); s.ver[id]=m.ver[id]; s.ch[id]=chSig(theirs) }
+        else if(mine) list.push(mine);
+      }
+      const untouched=b.sync && b.sync.meta===metaSig({...b,chapters:s.ids.map(id=>({id}))});
+      if(!b.sync || untouched) Object.assign(b,{note:m.note,lang:m.lang,style:m.style});
+      b.names=merge3(s.names||'',b.names||'',m.names||'');
+      b.chapters=list.length?list:[{id:newId(),src:'',pairs:[]}];
+      b.cur=Math.max(0,b.chapters.findIndex(c=>c.id===curId));
+      b.sync=s;
+    }
+    const real=Object.keys(books).filter(n=>!blank(books[n]) || books[n].sync);
+    if(real.length) for(const n of Object.keys(books)) if(!real.includes(n) && n==='Bộ 1') delete books[n];
+    if(!Object.keys(books).length) books['Bộ 1']={};
+    for(const b of Object.values(books)){ fix(b); for(const c of b.chapters) c.id||=newId() }
+    if(!books[book]) book=Object.keys(books)[0];
+    if(hash([Object.keys(books),B()])!==before){ const view=scrollY; load(book); scrollTo(0,view) }
+    flush();
+
+    // 3. Đẩy thay đổi của máy này lên
+    if(common!==remoteCommon) await fb.setDoc(fb.doc(fb.store,'shared','common'),{text:common});
+    commonBase=common;
+    for(const name of [...deleted]){
+      await fb.setDoc(bookRef(name),{name,deleted:true});
+      for(const id of metas[name]?.ids||[]) await fb.deleteDoc(chRef(name,id));
+      deleted=deleted.filter(n=>n!==name);
+    }
+    for(const [name,b] of Object.entries(books)){
+      if(blank(b) && !b.sync) continue;
+      const m=metas[name], s=b.sync||{ids:[],ver:{},ch:{}};
+      const ids=b.chapters.map(c=>c.id), ver={}, sigs={};
+      const changed=b.chapters.filter(c=>{ sigs[c.id]=chSig(c); ver[c.id]=s.ver[c.id]; return sigs[c.id]!==s.ch[c.id] || !m || m.deleted });
+      const snapshot={name,note:b.note||'',names:b.names||'',lang:b.lang||'Tự nhận diện',style:b.style||'modern',ids};
+      const mSig=metaSig(b);
+      await inGroups(changed,async c=>{
+        const data={title:c.title||'',src:c.src||'',pairs:JSON.stringify(c.pairs||[])};
+        ver[c.id]=Date.now();
+        await fb.setDoc(chRef(name,c.id),data);
+      });
+      const same=m && !m.deleted && !changed.length && ['note','names','lang','style'].every(k=>m[k]===snapshot[k]) && hash(m.ids)===hash(ids);
+      if(!same) await fb.setDoc(bookRef(name),{...snapshot,ver});
+      for(const id of s.ids.filter(i=>!ids.includes(i))) await fb.deleteDoc(chRef(name,id));
+      b.sync={ids,ver,ch:sigs,meta:mSig,names:snapshot.names};
+    }
+    flush();
+    say('Đã đồng bộ ✅ '+new Date().toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'}));
+  }catch(e){
+    say(e.code==='permission-denied' ? '⚠️ Gmail này chưa được cho phép (hoặc chưa dán luật bảo mật).'
+      : e.code==='resource-exhausted' ? '⚠️ Hết lượt Firebase hôm nay, mai đồng bộ lại.'
+      : '⚠️ Chưa đồng bộ được, truyện vẫn lưu trên máy này.');
+    console.error(e);
+  }finally{ syncing=false }
+}
+function later(){ if(!user) return; clearTimeout(syncTimer); syncTimer=setTimeout(sync,15000) }
+
+async function initCloud(){
+  try{
+    const base='https://www.gstatic.com/firebasejs/13.5.1/firebase-';
+    const [app,auth,store]=await Promise.all(['app','auth','firestore'].map(n=>import(base+n+'.js')));
+    const a=app.initializeApp(FB);
+    fb={...auth,...store,auth:auth.getAuth(a),store:store.getFirestore(a)};
+    fb.onAuthStateChanged(fb.auth,u=>{
+      user=u; $('login').textContent=u?'Đăng xuất':'Đăng nhập Google'; $('login').disabled=false; $('syncNow').hidden=!u;
+      if(u){ say(u.email); sync() } else say('Chưa đăng nhập, truyện chỉ lưu trên máy này.');
+    });
+  }catch{ say('Không tải được phần đăng nhập, vẫn dịch bình thường.') }
+}
+$('login').onclick=()=>{
+  if(!fb) return;
+  if(user) return fb.signOut(fb.auth);
+  fb.signInWithPopup(fb.auth,new fb.GoogleAuthProvider()).catch(e=>say('Chưa đăng nhập được: '+e.code));
+};
+$('syncNow').onclick=sync;
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && user) sync() });
+
 (async()=>{
   lock(true); $('go').disabled=true;
   let d=null;
@@ -656,9 +805,10 @@ setView(store.get('view')||'plain');
     }
     d={books:old,book:store.get('book'),common:store.get('common')||''};
   }
-  books=d.books; $('common').value=d.common||'';
+  books=d.books; $('common').value=d.common||''; owner=d.owner||''; deleted=d.deleted||[]; commonBase=d.commonBase||'';
   lock(false); $('go').disabled=false;
   load(Object.hasOwn(books,d.book)?d.book:Object.keys(books)[0]); save();
+  initCloud();
 })();
 if(!$('key').value) $('setup').open=true;
 </script>
