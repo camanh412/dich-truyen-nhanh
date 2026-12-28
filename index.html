@@ -211,7 +211,7 @@ $('vPlain').onclick=()=>setView('plain'); $('vBi').onclick=()=>setView('bi');
 const LITE='gemini-3.5-flash-lite';
 const LEVELS=['gemini-3.8-flash','gemini-3.6-flash',LITE]; // ngon -> bình thường -> hơi tệ
 const NAMES={'gemini-3.8-flash':'3.8 Flash','gemini-3.6-flash':'3.6 Flash',[LITE]:'Flash-Lite'};
-let lowered=new Set(), STALL=75000;
+let lowered=new Set(), STALL=150000;
 const busyUntil={}; // model vừa bận thì tạm bỏ qua vài phút
 const usable=i=>{ while(i<LEVELS.length-1 && busyUntil[LEVELS[i]]>Date.now()) i++; return i };
 const sleep=(ms,signal)=>new Promise((ok,no)=>{
@@ -295,7 +295,7 @@ Mỗi dòng đúng dạng: tên gốc = tên tiếng Việt. Tên Trung dùng â
 Bỏ qua các tên đã có trong bảng này:
 ${used(text)}`;
   try{
-    const out=await request(LEVELS[usable(Math.max(0,LEVELS.indexOf($('model').value)))], text.slice(0,15000), signal, ()=>{}, sys, 25000);
+    const out=await request(LEVELS[usable(Math.max(1,LEVELS.indexOf($('model').value)))], text.slice(0,15000), signal, ()=>{}, sys, 25000);
     const id=$('autoTo').value, known=glossary();
     const add=[...table(out.replace(/^[-*\s]+/gm,''))].filter(([k])=>text.includes(k) && !known.has(k));
     if(add.length){
