@@ -548,6 +548,32 @@ function chapters(text){
   }
   push(); return out;
 }
+// Tải lại file đã nạp: thay toàn bộ chương cũ của file đó bằng bản mới (không nối thêm), giữ bản dịch
+const linesOf=c=>dedupe((c.src||'').split('\n')).map(l=>l.trim()).filter(Boolean);
+const unTwice=v=>{ const h=v.slice(0,v.length/2); return v===h+h?h:v };
+const sameKey=c=>titleOf(c,-1).replace(/\s/g,'')+'|'+linesOf(c).join('').replace(/\s/g,'').slice(0,120);
+function mergeChapters(c,list){
+  const inFile=new Set(list.flatMap(linesOf));
+  const fromFile=x=>{ const l=linesOf(x); return l.length>0 && l.filter(v=>inFile.has(v) || inFile.has(unTwice(v))).length>=l.length*0.7 };
+  const old=c.filter(fromFile);
+  if(!old.length) return {chapters:[...c,...list.map(x=>({id:newId(),...x}))], replaced:0};
+  const byKey=new Map(), all=new Map();
+  for(const y of old){
+    const k=sameKey(y); byKey.has(k)?byKey.get(k).push(y):byKey.set(k,[y]);
+    for(const [o,t] of y.pairs||[]) if(o && t && !all.has(o)) all.set(o,t);
+  }
+  const fresh=list.map(x=>{
+    const found=byKey.get(sameKey(x))||[]; byKey.delete(sameKey(x));
+    const done=new Map();
+    for(const y of found) for(const [o,t] of y.pairs||[]) if(o && t && !done.has(o)) done.set(o,t);
+    // đoạn dài thì lấy được cả bản dịch nằm ở chương cũ bị cắt khác chỗ
+    const pairs=x.src.split('\n').map(l=>{ const o=l.trim(); return [o, done.get(o) || (o.length>=12 && all.get(o)) || ''] });
+    return {id:found[0]?.id||newId(), title:x.title, src:x.src, pairs:pairs.some(p=>p[1])?pairs:[]};
+  });
+  const rest=c.filter(x=>!old.includes(x)), at=c.slice(0,c.indexOf(old[0])).filter(x=>!old.includes(x)).length;
+  rest.splice(at,0,...fresh);
+  return {chapters:rest, replaced:old.length};
+}
 $('file').onchange=async()=>{
   const f=$('file').files[0]; if(!f) return;
   try{
@@ -557,9 +583,12 @@ $('file').onchange=async()=>{
     save();
     const c=B().chapters;
     if(c.length===1 && !c[0].src.trim()) c.length=0;
-    const first=c.length; for(const x of list) c.push({id:newId(),...x});
-    loadChapter(first); save();
-    $('status').textContent=`Đã thêm ${list.length} chương. Bấm Dịch để dịch từng chương.`;
+    const curTitle=c[B().cur]?.title, r=mergeChapters(c,list);
+    B().chapters=r.chapters;
+    const at=r.replaced ? r.chapters.findIndex(x=>x.title===curTitle) : r.chapters.length-list.length;
+    loadChapter(Math.max(0,at)); save();
+    $('status').textContent=r.replaced ? `File này đã nạp rồi: thay bản cũ bằng bản mới (${list.length} chương), bản dịch vẫn giữ.`
+      : `Đã thêm ${list.length} chương. Bấm Dịch để dịch từng chương.`;
   }catch{ $('status').textContent='Không đọc được file này. Thử lưu lại dạng .txt hoặc .docx.' }
   $('file').value='';
 };
